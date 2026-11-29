@@ -8,6 +8,7 @@ use Elegantly\Media\Enums\MediaConversionState;
 use Elegantly\Media\Events\MediaAddedEvent;
 use Elegantly\Media\Events\MediaFileStoredEvent;
 use Elegantly\Media\Exceptions\InvalidMimeTypeException;
+use Elegantly\Media\Facades\LocalFileCache;
 use Elegantly\Media\Helpers\File as HelpersFile;
 use Elegantly\Media\MediaCollection;
 use Elegantly\Media\MediaServiceProvider;
@@ -187,74 +188,82 @@ trait HasMedia
         $media->model()->associate($this);
 
         /**
-         * All files are stored before the model is saved,
-         * so a partial upload can never be saved.
+         * The stored files are cached locally until the media is added,
+         * so the conversions executed right away don't download them again.
          */
-        try {
-            $media->storeFile(
-                file: $file,
-                name: $name,
-                disk: $disk,
-                before: function ($file, $temporaryDirectory) use ($collection) {
-                    if ($acceptedMimeTypes = $collection?->acceptedMimeTypes) {
-                        $mime = HelpersFile::mimeType($file);
+        LocalFileCache::scope(function () use ($media, $file, $name, $disk, $collection, $collectionName, $additionalFiles) {
 
-                        if (! in_array($mime, $acceptedMimeTypes)) {
-                            throw InvalidMimeTypeException::notAccepted($mime, $acceptedMimeTypes);
-                        }
-                    }
-
-                    if ($transform = $collection?->transform) {
-                        return $transform($file, $temporaryDirectory);
-                    }
-
-                    return $file;
-                }
-            );
-
-            foreach ($additionalFiles as $additionalFile) {
-                $media->storeAdditionalFile($additionalFile);
-            }
-
-            $media->save();
-        } catch (Throwable $th) {
             /**
-             * An exception can be thrown after the save (ex: by a saved event listener),
-             * in which case the files belong to a saved media and must be kept.
+             * All files are stored before the model is saved,
+             * so a partial upload can never be saved.
              */
-            if (! $media->exists) {
-                rescue(fn () => $media->deleteFile());
-                rescue(fn () => $media->deleteAdditionalFiles());
+            try {
+                $media->storeFile(
+                    file: $file,
+                    name: $name,
+                    disk: $disk,
+                    before: function ($file, $temporaryDirectory) use ($collection) {
+                        if ($acceptedMimeTypes = $collection?->acceptedMimeTypes) {
+                            $mime = HelpersFile::mimeType($file);
+
+                            if (! in_array($mime, $acceptedMimeTypes)) {
+                                throw InvalidMimeTypeException::notAccepted($mime, $acceptedMimeTypes);
+                            }
+                        }
+
+                        if ($transform = $collection?->transform) {
+                            return $transform($file, $temporaryDirectory);
+                        }
+
+                        return $file;
+                    },
+                );
+
+                foreach ($additionalFiles as $additionalFile) {
+                    $media->storeAdditionalFile($additionalFile);
+                }
+
+                $media->save();
+            } catch (Throwable $th) {
+                /**
+                 * An exception can be thrown after the save (ex: by a saved event listener),
+                 * in which case the files belong to a saved media and must be kept.
+                 */
+                if (! $media->exists) {
+                    rescue(fn () => $media->deleteFile());
+                    rescue(fn () => $media->deleteAdditionalFiles());
+                }
+
+                throw $th;
             }
 
-            throw $th;
-        }
+            event(new MediaFileStoredEvent($media));
 
-        event(new MediaFileStoredEvent($media));
+            if ($this->relationLoaded('media')) {
+                $this->media->push($media);
+            }
 
-        if ($this->relationLoaded('media')) {
-            $this->media->push($media);
-        }
+            if ($collection?->single) {
+                $this->clearMediaCollection(
+                    collectionName: $collectionName,
+                    except: [$media->id]
+                );
+            }
 
-        if ($collection?->single) {
-            $this->clearMediaCollection(
-                collectionName: $collectionName,
-                except: [$media->id]
+            $media->generateConversions(
+                filter: fn ($definition) => $definition->immediate,
+                force: true,
+                withChildren: true,
+                withForceChildren: true,
             );
-        }
 
-        $media->generateConversions(
-            filter: fn ($definition) => $definition->immediate,
-            force: true,
-            withChildren: true,
-            withForceChildren: true,
-        );
+            if ($onAdded = $collection?->onAdded) {
+                $onAdded($media);
+            }
 
-        if ($onAdded = $collection?->onAdded) {
-            $onAdded($media);
-        }
+            event(new MediaAddedEvent($media));
 
-        event(new MediaAddedEvent($media));
+        });
 
         return $media;
     }

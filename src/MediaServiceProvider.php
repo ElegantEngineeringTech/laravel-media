@@ -61,6 +61,8 @@ class MediaServiceProvider extends PackageServiceProvider
             );
 
         });
+
+        $this->app->scoped(LocalFileCache::class);
     }
 
     /**

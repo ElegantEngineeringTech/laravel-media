@@ -6,6 +6,7 @@ namespace Elegantly\Media\Converters;
 
 use Elegantly\Media\Enums\MediaConversionState;
 use Elegantly\Media\Events\MediaConverterExecutedEvent;
+use Elegantly\Media\Facades\LocalFileCache;
 use Elegantly\Media\MediaConversionDefinition;
 use Elegantly\Media\MediaServiceProvider;
 use Elegantly\Media\Models\Media;
@@ -124,6 +125,11 @@ abstract class MediaConverter implements ShouldBeUnique, ShouldQueue
     ): ?MediaConversion;
 
     public function handle(): ?MediaConversion
+    {
+        return LocalFileCache::scope(fn () => $this->execute());
+    }
+
+    protected function execute(): ?MediaConversion
     {
 
         if (str_contains($this->conversion, '.')) {

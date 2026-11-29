@@ -9,6 +9,7 @@ use Closure;
 use DateTimeInterface;
 use Elegantly\Media\Enums\MediaType;
 use Elegantly\Media\Exceptions\MediaFileStorageException;
+use Elegantly\Media\Facades\LocalFileCache;
 use Elegantly\Media\FileDownloaders\HttpFileDownloader;
 use Elegantly\Media\Helpers\File;
 use Elegantly\Media\MediaServiceProvider;
@@ -247,12 +248,15 @@ trait HasFile
             $this->aspect_ratio = $dimension->getAspectRatio()->value;
         }
 
+        LocalFileCache::put($this, $pathname);
+
         return $path;
     }
 
     /**
      * @param  string|UploadedFile|HttpFile|resource  $file  A path, an url, a data url, a resource or a file
      * @param  null|(Closure(UploadedFile|HttpFile $file, TemporaryDirectory $temporaryDirectory):(UploadedFile|HttpFile))  $before
+     * @param  null|(Closure(UploadedFile|HttpFile $file):void)  $after
      */
     public function storeFile(
         mixed $file,
@@ -260,24 +264,26 @@ trait HasFile
         ?string $name = null,
         ?string $disk = null,
         ?Closure $before = null,
+        ?Closure $after = null,
     ): static {
         if ($file instanceof UploadedFile || $file instanceof HttpFile) {
-            return $this->storeFileFromHttpFile($file, $destination, $name, $disk, $before);
+            return $this->storeFileFromHttpFile($file, $destination, $name, $disk, $before, $after);
         }
 
         if (! is_string($file) || HttpFileDownloader::isDataUrl($file) || filter_var($file, FILTER_VALIDATE_URL)) {
-            return TemporaryDirectory::callback(function ($tmp) use ($before, $file, $destination, $name, $disk) {
+            return TemporaryDirectory::callback(function ($tmp) use ($before, $after, $file, $destination, $name, $disk) {
                 $path = HttpFileDownloader::download($file, $tmp->path());
 
-                return $this->storeFileFromHttpFile(new HttpFile($path, false), $destination, $name, $disk, $before);
+                return $this->storeFileFromHttpFile(new HttpFile($path, false), $destination, $name, $disk, $before, $after);
             });
         }
 
-        return $this->storeFileFromHttpFile(new HttpFile($file), $destination, $name, $disk, $before);
+        return $this->storeFileFromHttpFile(new HttpFile($file), $destination, $name, $disk, $before, $after);
     }
 
     /**
      * @param  null|(Closure(UploadedFile|HttpFile $file, TemporaryDirectory $temporaryDirectory):(UploadedFile|HttpFile))  $before
+     * @param  null|(Closure(UploadedFile|HttpFile $file):void)  $after
      */
     public function storeFileFromHttpFile(
         UploadedFile|HttpFile $file,
@@ -285,6 +291,7 @@ trait HasFile
         ?string $name = null,
         ?string $disk = null,
         ?Closure $before = null,
+        ?Closure $after = null,
     ): static {
         $pathGenerator = MediaServiceProvider::getDefaultPathGenerator();
 
@@ -292,8 +299,9 @@ trait HasFile
         $name ??= File::name($file) ?? Str::random(6);
         $disk ??= $this->disk ?? config()->string('media.disk', config()->string('filesystems.default', 'local'));
         $before ??= fn (UploadedFile|HttpFile $file, TemporaryDirectory $tmp) => $file;
+        $after ??= fn (UploadedFile|HttpFile $file) => $file;
 
-        TemporaryDirectory::callback(function ($tmp) use ($before, $destination, $disk, $file, $name) {
+        TemporaryDirectory::callback(function ($tmp) use ($after, $before, $destination, $disk, $file, $name) {
             $file = $before($file, $tmp);
 
             $this->putFile(
@@ -302,6 +310,8 @@ trait HasFile
                 file: $file,
                 name: $name,
             );
+
+            $after($file);
 
         });
 
@@ -317,7 +327,16 @@ trait HasFile
     ): ?string {
         $filesystem = $disk instanceof Filesystem ? $disk : Storage::disk($disk);
 
-        $stream = $this->readStream();
+        /**
+         * The file is read from its local copy when there is one, instead of being downloaded
+         */
+        $local = LocalFileCache::get($this);
+
+        $stream = $local ? @fopen($local, 'rb') : false;
+
+        if (! $stream) {
+            $stream = $this->readStream();
+        }
 
         if (! $stream) {
             return null;
