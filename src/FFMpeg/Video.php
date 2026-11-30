@@ -857,7 +857,10 @@ class Video extends FFMpeg
      * defaulting to 1000 nits, the usual HDR10 mastering peak.
      *
      * zscale cannot convert from an unspecified matrix, primaries or transfer ("no path between colorspaces"),
-     * so the ones missing from the source (e.g. "yuv420p(tv, unknown/bt2020/arib-std-b67)") are set beforehand:
+     * and it reads them from the decoded frames, not from the stream. Both can differ: when they are only declared
+     * by the container (e.g. the "colr" atom of Samsung HLG recordings), ffprobe reports them on the stream
+     * while the decoder leaves the frames untagged. The frames are thus always tagged beforehand with the ones
+     * of the stream, the ones missing from it (e.g. "yuv420p(tv, unknown/bt2020/arib-std-b67)") defaulting to
      * BT.2020 primaries (required by BT.2100 for HDR), the BT.709 transfer (also used by BT.2020 SDR)
      * and the matrix derived from the primaries (BT.2020 non-constant luminance or BT.709).
      *
@@ -879,14 +882,12 @@ class Video extends FFMpeg
 
         $colorTransfer = $stream->colorTransfer();
 
-        $unspecified = array_filter([
-            $stream->colorSpace() === null ? 'colorspace=chroma-derived-nc' : null,
-            $stream->colorPrimaries() === null ? 'color_primaries=bt2020' : null,
-            $colorTransfer === null ? 'color_trc=bt709' : null,
-        ]);
-
         return implode(',', array_filter([
-            $unspecified ? 'setparams='.implode(':', $unspecified) : null,
+            implode(':', [
+                'setparams=colorspace='.($stream->colorSpace() ?? 'chroma-derived-nc'),
+                'color_primaries='.($stream->colorPrimaries() ?? 'bt2020'),
+                'color_trc='.($colorTransfer ?? 'bt709'),
+            ]),
             ...($colorTransfer === 'arib-std-b67' ? $this->hlgFilters() : [
                 implode(':', [
                     'zscale=transfer=linear',
