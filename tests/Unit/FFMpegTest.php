@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Elegantly\Media\FFMpeg\FFMpeg;
+use Elegantly\Media\FFMpeg\ValueObjects\Stream;
 use Elegantly\Media\FFMpeg\Video;
 use Elegantly\Media\Helpers\VideoRendition;
 use Elegantly\Media\Helpers\VideoRenditionCollection;
@@ -167,4 +168,61 @@ it('muxes the audio into every rendition at the rendition audio bitrate', functi
     expect($audioBitrate('480p'))->toEqualWithDelta(64_000, 6_400);
     expect($audioBitrate('240p'))->toEqualWithDelta(48_000, 4_800);
 
+});
+
+it('replaces only the invalid color tags of a video', function (string $file, array $colors) {
+    $temporaryDirectory = (new TemporaryDirectory)
+        ->location(storage_path('media-tmp'))
+        ->deleteWhenDestroyed()
+        ->create();
+
+    $output = $temporaryDirectory->path('output.webm');
+
+    Video::make()->webm($this->getTestFile("videos/{$file}"), $output, cpuUsed: 8);
+
+    $stream = Video::make()->videoStream($output);
+
+    expect([
+        $stream->colorSpace(),
+        $stream->colorTransfer(),
+        $stream->colorPrimaries(),
+    ])->toBe($colors);
+
+})->with([
+    'reserved transfer and primaries' => ['invalid-colors.mp4', ['bt709', 'bt709', 'bt709']],
+    'reserved matrix' => ['invalid-matrix.mp4', ['bt709', 'bt709', 'bt709']],
+    'gbr matrix on a YCbCr video' => ['invalid-gbr-matrix.mp4', ['bt709', null, null]],
+    'reserved primaries on an HDR video' => ['invalid-hdr-primaries.mp4', ['bt709', 'bt709', 'bt709']],
+    'valid tags in the bitstream' => ['invalid-colors-bt601-bitstream.mp4', ['smpte170m', 'smpte170m', 'smpte170m']],
+]);
+
+it('converts a video with invalid color tags to every output', function (string $method, string $output, array $options = []) {
+    $temporaryDirectory = (new TemporaryDirectory)
+        ->location(storage_path('media-tmp'))
+        ->deleteWhenDestroyed()
+        ->create();
+
+    $path = $temporaryDirectory->path($output);
+
+    $result = Video::make()->{$method}($this->getTestFile('videos/invalid-colors.mp4'), $path, ...$options);
+
+    expect($result)->not->toBeFalse();
+    expect(file_exists($path))->toBeTrue();
+
+})->with([
+    ['frame', 'frame.jpg'],
+    ['thumbnail', 'thumbnail.jpg'],
+    ['spritesheet', 'sprites.vtt'],
+    // Resized, as ffmpeg accepts the invalid tags otherwise
+    ['mp4', 'video.mp4', ['width' => 320]],
+    ['webm', 'video.webm'],
+    ['av1', 'av1.mp4'],
+    ['hls', 'hls'],
+]);
+
+it('keeps the gbr matrix of RGB videos', function () {
+    $stream = new Stream(['pix_fmt' => 'gbrp', 'color_space' => 'gbr']);
+
+    expect($stream->invalidColorTags())->toBe([]);
+    expect($stream->colorSpace())->toBe('gbr');
 });

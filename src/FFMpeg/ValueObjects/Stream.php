@@ -265,21 +265,58 @@ class Stream
     }
 
     /**
-     * The YCbCr matrix coefficients (e.g. "bt709", "bt2020nc"), null when unspecified.
+     * The pixel format (e.g. "yuv420p", "yuv420p10le", "gbrp").
+     */
+    public function pixelFormat(): ?string
+    {
+        return $this->getString('pix_fmt');
+    }
+
+    /**
+     * The YCbCr matrix coefficients (e.g. "bt709", "bt2020nc"), null when unspecified or invalid.
      */
     public function colorSpace(): ?string
     {
-        return $this->getString('color_space');
+        return $this->colorTag('color_space');
     }
 
+    /**
+     * The transfer function (e.g. "bt709", "smpte2084"), null when unspecified or invalid.
+     */
     public function colorTransfer(): ?string
     {
-        return $this->getString('color_transfer');
+        return $this->colorTag('color_transfer');
     }
 
+    /**
+     * The color primaries (e.g. "bt709", "bt2020"), null when unspecified or invalid.
+     */
     public function colorPrimaries(): ?string
     {
-        return $this->getString('color_primaries');
+        return $this->colorTag('color_primaries');
+    }
+
+    protected function colorTag(string $name): ?string
+    {
+        return in_array($name, $this->invalidColorTags(), true) ? null : $this->getString($name);
+    }
+
+    /**
+     * The color tags whose value can't describe the stream, unlike unspecified ones which are simply missing:
+     * - values reserved by the specification (ITU-T H.273), whose meaning is undefined
+     * - the "gbr" matrix, meaning RGB samples, on a YCbCr stream
+     *
+     * @return list<'color_space'|'color_transfer'|'color_primaries'>
+     */
+    public function invalidColorTags(): array
+    {
+        $isYCbCr = str_starts_with($this->pixelFormat() ?? '', 'yuv');
+
+        return array_keys(array_filter([
+            'color_space' => in_array($this->getString('color_space'), $isYCbCr ? ['reserved', 'gbr'] : ['reserved'], true),
+            'color_transfer' => $this->getString('color_transfer') === 'reserved',
+            'color_primaries' => $this->getString('color_primaries') === 'reserved',
+        ]));
     }
 
     /**

@@ -123,6 +123,32 @@ HEVC=(-c:v libx265 -preset veryfast -crf 35 -tag:v hvc1)
     -x265-params "log-level=error:colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc" \
     -color_primaries bt2020 -color_trc arib-std-b67 -colorspace bt2020nc "${AAC[@]}" "${CLEAN[@]}" hlg.mov
 
+# Invalid color tags, only declared by the container ("colr" atom) unless stated otherwise.
+# Written as H.273 values: 0 is the gbr matrix (RGB samples), 1 is BT.709, 2 is unspecified and 3 is reserved.
+"${FFMPEG[@]}" -f lavfi -i "$(pattern 640x360 0.3)" -f lavfi -i "$(tone 0.3)" "${H264[@]}" "${AAC[@]}" "${CLEAN[@]}" untagged.tmp.mp4
+
+retag() { # <matrix> <transfer> <primaries> <output> [options]
+    "${FFMPEG[@]}" -i untagged.tmp.mp4 -c copy "${@:5}" -colorspace "$1" -color_trc "$2" -color_primaries "$3" -movflags +write_colr "${CLEAN[@]}" "$4"
+}
+
+# Reserved transfer and primaries, with a gbr matrix on a YCbCr video
+retag 0 3 3 invalid-colors.mp4
+
+# Reserved matrix
+retag 3 1 1 invalid-matrix.mp4
+
+# Only the gbr matrix
+retag 0 2 2 invalid-gbr-matrix.mp4
+
+# PQ with reserved primaries
+retag 9 16 3 invalid-hdr-primaries.mp4
+
+# Invalid in the container but BT.601 in the bitstream, which decoders use
+retag 0 3 3 invalid-colors-bt601-bitstream.mp4 \
+    -bsf:v h264_metadata=matrix_coefficients=6:transfer_characteristics=6:colour_primaries=6
+
+rm untagged.tmp.mp4
+
 # Metadata
 
 # Location and device tags, like phone recordings

@@ -97,9 +97,11 @@ class Video extends FFMpeg
         bool $stripMetadata = true,
     ): string {
 
+        $video = $this->videoStream($input);
+
         $filters = implode(',', [
             ...$filters,
-            $this->sdrFilter($this->videoStream($input)),
+            $this->sdrFilter($video),
             $this->scaleFilter($width, $height, $upscale),
             // Hand RGB to the image encoder, so JPEG and WebP get the BT.601 YCbCr their decoders always assume.
             // YCbCr frames would be written with the source matrix (e.g. BT.709), shifting colors,
@@ -110,6 +112,7 @@ class Video extends FFMpeg
 
         return $this->ffmpeg([
             '-ss', (string) $timecode,
+            ...$this->colorOptions($video),
             '-i', $input,
             '-frames:v', '1',
             '-vf', $filters,
@@ -260,6 +263,7 @@ class Video extends FFMpeg
             $this->ffmpeg([
                 // Keep the fps filter state when the resolution changes
                 '-reinit_filter', '0',
+                ...$this->colorOptions($video),
                 '-i', $input,
                 '-map', "0:{$video->index()}",
                 '-vf', $filters,
@@ -370,6 +374,7 @@ class Video extends FFMpeg
 
         return $this->ffmpeg([
             ...($duration ? ['-t', (string) $duration] : []),
+            ...$this->colorOptions($video),
             '-i', $input,
             '-map', "0:{$video->index()}",
             ...($audio ? [
@@ -460,6 +465,7 @@ class Video extends FFMpeg
 
         return $this->ffmpeg([
             ...($duration ? ['-t', (string) $duration] : []),
+            ...$this->colorOptions($video),
             '-i', $input,
             '-map', "0:{$video->index()}",
             ...($audio ? [
@@ -552,6 +558,7 @@ class Video extends FFMpeg
 
         return $this->ffmpeg([
             ...($duration ? ['-t', (string) $duration] : []),
+            ...$this->colorOptions($video),
             '-i', $input,
             '-map', "0:{$video->index()}",
             ...($audio ? [
@@ -755,6 +762,7 @@ class Video extends FFMpeg
 
         $this->ffmpeg([
             ...($duration ? ['-t', (string) $duration] : []),
+            ...$this->colorOptions($videoStream),
             '-i', $input,
             '-filter_complex', $filterComplex,
             ...$arguments,
@@ -839,6 +847,32 @@ class Video extends FFMpeg
                 $streams->defaultAudio()?->codecString(),
             ])),
         );
+    }
+
+    /**
+     * Input options replacing the invalid color tags of a video stream with BT.709, to place before its -i option.
+     *
+     * Some files are tagged with reserved values (e.g. "yuv420p(tv, gbr/reserved/reserved)"), which make ffmpeg fail:
+     * scale rejects reserved primaries and transfers ("Unsupported input"), and the filter graph can't even be created
+     * with a reserved matrix ("Invalid color space"), so filters are too late to fix it.
+     *
+     * These are options of the decoder, which only uses them as defaults: valid tags written in the bitstream
+     * still take precedence over the invalid ones of the container.
+     *
+     * @return string[]
+     */
+    protected function colorOptions(Stream $stream): array
+    {
+        $options = [
+            'color_space' => '-colorspace',
+            'color_transfer' => '-color_trc',
+            'color_primaries' => '-color_primaries',
+        ];
+
+        return Arr::flatten(array_map(
+            fn (string $tag) => [$options[$tag], 'bt709'],
+            $stream->invalidColorTags(),
+        ));
     }
 
     /**
