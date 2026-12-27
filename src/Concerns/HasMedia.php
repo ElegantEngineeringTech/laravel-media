@@ -353,6 +353,76 @@ trait HasMedia
      * @param  string|string[]  $collections
      * @param  string|string[]  $conversions
      * @param  string|MediaConversionState|(string|MediaConversionState)[]  $conversionsStates
+     * @return $this
+     */
+    public function loadMedia(
+        string|array $collections = [],
+        string|array $conversions = [],
+        string|MediaConversionState|array $conversionsStates = [],
+    ): static {
+        $collections = Arr::wrap($collections);
+        $conversions = Arr::wrap($conversions);
+        $conversionsStates = Arr::wrap($conversionsStates);
+
+        return $this->load([
+            'media' => fn ($query) => $query
+                ->when(
+                    $collections,
+                    fn ($query) => $query->whereIn('collection_name', $collections)
+                )
+                ->when(
+                    $conversions,
+                    fn ($query) => $query->with([
+                        'conversions' => fn ($query) => $query
+                            ->whereIn('conversion_name', $conversions)
+                            ->when(
+                                $conversionsStates,
+                                fn ($query) => $query->whereIn('state', $conversionsStates)
+                            ),
+                    ])
+                ),
+        ]);
+    }
+
+    /**
+     * @param  string|string[]  $collections
+     * @param  string|string[]  $conversions
+     * @param  string|MediaConversionState|(string|MediaConversionState)[]  $conversionsStates
+     * @return $this
+     */
+    public function loadMissingMedia(
+        string|array $collections = [],
+        string|array $conversions = [],
+        string|MediaConversionState|array $conversionsStates = [],
+    ): static {
+        $collections = Arr::wrap($collections);
+        $conversions = Arr::wrap($conversions);
+        $conversionsStates = Arr::wrap($conversionsStates);
+
+        return $this->loadMissing([
+            'media' => fn ($query) => $query
+                ->when(
+                    $collections,
+                    fn ($query) => $query->whereIn('collection_name', $collections)
+                )
+                ->when(
+                    $conversions,
+                    fn ($query) => $query->with([
+                        'conversions' => fn ($query) => $query
+                            ->whereIn('conversion_name', $conversions)
+                            ->when(
+                                $conversionsStates,
+                                fn ($query) => $query->whereIn('state', $conversionsStates)
+                            ),
+                    ])
+                ),
+        ]);
+    }
+
+    /**
+     * @param  string|string[]  $collections
+     * @param  string|string[]  $conversions
+     * @param  string|MediaConversionState|(string|MediaConversionState)[]  $conversionsStates
      */
     #[Scope]
     protected function withMedia(

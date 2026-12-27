@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Elegantly\Media\Contracts;
 
+use Elegantly\Media\Enums\MediaConversionState;
 use Elegantly\Media\MediaCollection;
 use Elegantly\Media\Models\Media;
 use Illuminate\Contracts\Support\Arrayable;
@@ -116,4 +117,28 @@ interface InteractWithMedia
         ?string $collectionName = null,
         ?string $collectionGroup = null,
     ): Collection;
+
+    /**
+     * @param  string|string[]  $collections
+     * @param  string|string[]  $conversions
+     * @param  string|MediaConversionState|(string|MediaConversionState)[]  $conversionsStates
+     * @return $this
+     */
+    public function loadMedia(
+        string|array $collections = [],
+        string|array $conversions = [],
+        string|MediaConversionState|array $conversionsStates = [],
+    ): static;
+
+    /**
+     * @param  string|string[]  $collections
+     * @param  string|string[]  $conversions
+     * @param  string|MediaConversionState|(string|MediaConversionState)[]  $conversionsStates
+     * @return $this
+     */
+    public function loadMissingMedia(
+        string|array $collections = [],
+        string|array $conversions = [],
+        string|MediaConversionState|array $conversionsStates = [],
+    ): static;
 }
